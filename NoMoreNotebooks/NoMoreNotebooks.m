@@ -37,31 +37,64 @@ If[$VersionNumber<=14,
 ];
 $DeletePauseTime=10;
 
+
 (*==================*)
 (*  Implementation  *)
 (*==================*)
+
+(* Enhanced FrontEnd launch command for macOS *)
+If[$OperatingSystem === "MacOSX",
+	If[$VersionNumber <= 14,
+		$FrontEndLaunchCommand = "/Applications/Mathematica.app/Contents/MacOS/Mathematica";,
+		$FrontEndLaunchCommand = "/Applications/Wolfram.app/Contents/MacOS/WolframNB";
+	];
+];
 
 ShowStatus[Expr_?StringQ]:=Module[{},	
 	Run@("echo -e \"\\e[1;34;42m NoMoreNotebooks: \\e[1;30;42m"<>Expr<>" \\e[0m\"");
 ];
 
-Ignite[]:=Module[{$FrontEndConnected},
+Ignite[]:=Module[{$FrontEndConnected, nb},
 	ShowStatus@"Connecting the FrontEnd...";
 	$FrontEndConnected=ConnectToFrontEnd[];
-	If[$FrontEndConnected,ShowStatus@"FrontEnd connected.";,
-		ShowStatus@"FrontEnd not connected.";Abort[]
+	
+	(* Retry connection if failed (macOS fix) *)
+	If[!$FrontEndConnected,
+		ShowStatus@"FrontEnd not connected. Attempting to launch...";
+		$FrontEndConnected=ConnectToFrontEnd[];
 	];
-	If[$VersionNumber<=14,
-		$TargetNotebookObject=UsingFrontEnd@CreateNotebook[WindowElements->{}];,
-		(*This stopped working when we switched to Arch, so it needs further investigation*)
-		(*$TargetNotebookObject=UsingFrontEnd@CreateNotebook[WindowElements->{},Evaluator->$TargetKernelName];,*)
-		$TargetNotebookObject=UsingFrontEnd@CreateNotebook[WindowElements->{}];
+	
+	If[$FrontEndConnected,
+		ShowStatus@"FrontEnd connected.";,
+		ShowStatus@"FrontEnd connection failed after retry.";Abort[]
 	];
-	UsingFrontEnd@SetOptions[$TargetNotebookObject,Background->RGBColor@"#07242c"];
-	UsingFrontEnd@SetOptions[$TargetNotebookObject,FontColor->RGBColor@"#c4c7c7"];
-	UsingFrontEnd@(CurrentValue[$FrontEnd,WindowToolbars]={});
-	UsingFrontEnd@SetOptions[$FrontEnd,IgnoreSpellCheck->True];
-
+	
+	(* Enhanced notebook creation with proper UsingFrontEnd wrapping *)
+	UsingFrontEnd[
+		If[And[$OperatingSystem === "MacOSX", TrueQ[$Notebooks === False] || TrueQ[Environment["TERM"] =!= $Failed]],
+			(* macOS command line mode - create visible notebook *)
+			nb = CreateNotebook[Visible -> True, WindowElements -> {}];,
+			(* GUI mode or Linux - original behavior *)
+			If[$VersionNumber<=14,
+				nb = CreateNotebook[WindowElements->{}];,
+				nb = CreateNotebook[WindowElements->{}];
+			];
+		];
+		
+		(* Apply styling *)
+		SetOptions[nb, Background -> RGBColor["#07242c"]];
+		SetOptions[nb, FontColor -> RGBColor["#c4c7c7"]];
+		CurrentValue[$FrontEnd, WindowToolbars] = {};
+		SetOptions[$FrontEnd, IgnoreSpellCheck -> True];
+		$TargetNotebookObject = nb;
+	];
+	
+	If[FailureQ[$TargetNotebookObject],
+		ShowStatus@"Failed to create notebook.";
+		Abort[];
+	];
+	
+	ShowStatus@"Notebook created successfully.";
 ];
 
 Douse[]:=UsingFrontEnd@NotebookClose@$TargetNotebookObject;
